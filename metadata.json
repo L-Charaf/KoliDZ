@@ -1,0 +1,6 @@
+{
+  "name": "KoliDZ — Algerian Parcel Tracker",
+  "description": "Fast, offline-ready parcel tracking PWA for Algerian AliExpress and Temu shoppers. Track shipments from China to Algeria with clear status advice.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

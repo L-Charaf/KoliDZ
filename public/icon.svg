@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0C1720"/>
+      <stop offset="100%" stop-color="#062B28"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="120" y1="120" x2="400" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Route arc -->
+  <path d="M116 322C152 178 278 134 396 184" stroke="url(#accent)" stroke-width="26" stroke-linecap="round" stroke-dasharray="1 0" opacity="0.95"/>
+  <!-- Stylized parcel box -->
+  <path d="M256 176L364 232V346L256 402L148 346V232L256 176Z" fill="#0F2933" stroke="url(#accent)" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M148 232L256 288L364 232" stroke="url(#accent)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M256 288V402" stroke="url(#accent)" stroke-width="18" stroke-linecap="round"/>
+  <!-- Destination beacon pin -->
+  <circle cx="388" cy="182" r="26" fill="#2DD4BF"/>
+  <circle cx="388" cy="182" r="10" fill="#062B28"/>
+</svg>

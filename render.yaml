@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: KoliDZ-parcel-tracker
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: TRACKING_PROVIDER
+        value: "17track"
+      - key: TRACK17_API_KEY
+        sync: false
+      - key: TRACK17_MONTHLY_LIMIT
+        value: "100"
+      - key: SHIP24_API_KEY
+        sync: false
+      - key: SHIP24_WEBHOOK_SECRET
+        sync: false
+      - key: SHIP24_MONTHLY_LIMIT
+        value: "100"
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: ADMIN_PASSCODE
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
