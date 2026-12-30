@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Compass, PackagePlus } from 'lucide-react';
 import { ParcelBoxIllustration } from './components/illustrations/RouteIcons';
 import { BottomNav } from './components/layout/BottomNav';
@@ -60,6 +60,7 @@ export default function App() {
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const serverConfig = useServerConfig();
+  const initialAutoRefreshed = useRef(false);
 
   useThemeSync(settings);
 
@@ -93,6 +94,18 @@ export default function App() {
   });
 
   useEffect(() => {
+    if (
+      !initialAutoRefreshed.current &&
+      serverConfig.capabilities.liveTracking &&
+      APP_CONFIG.features.liveTracking &&
+      activeParcels.length > 0
+    ) {
+      initialAutoRefreshed.current = true;
+      void refreshAll();
+    }
+  }, [serverConfig.capabilities.liveTracking, activeParcels.length, refreshAll]);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), 3800);
     return () => window.clearTimeout(timer);
@@ -117,6 +130,9 @@ export default function App() {
       setActiveRoute('parcels');
       setFilterTab('all');
       setSearchQuery('');
+      window.setTimeout(() => {
+        void refreshAll();
+      }, 200);
       return { ok: true as const };
     }
     return res;
@@ -229,7 +245,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Clean 4-column interactive summary strip */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                   {summaryItems.map((item) => {
                     const isSelected = filterTab === item.tab;

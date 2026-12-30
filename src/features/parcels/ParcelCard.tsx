@@ -1,9 +1,7 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Check, Copy, Package, ShieldAlert } from 'lucide-react';
-import { APP_CONFIG } from '../../config/app.config';
+import { AlertTriangle, Check, Copy } from 'lucide-react';
 import { isParcelStale } from '../../hooks/useParcels';
 import {
-  formatDaysCount,
   formatDaysOnWay,
   formatNoUpdateAlert,
   formatRelativeDay,
@@ -48,7 +46,6 @@ export function extractLocalTrackingInfo(parcel: Parcel): {
 
   const mainUpper = parcel.trackingNumber.trim().toUpperCase();
 
-  // Case 1: Secondary tracking number exists (e.g. AP... -> EY...DZ or EV...DZ or RB...SG)
   if (nextCode && nextCode !== mainUpper) {
     const isEms = /^E[A-Z]\d{9}DZ$/.test(nextCode);
     return {
@@ -58,7 +55,6 @@ export function extractLocalTrackingInfo(parcel: Parcel): {
     };
   }
 
-  // Case 2: Main tracking number is a standard UPU 13-character postal code (e.g. EV...DZ, RB...SG, UX...CN)
   if (/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(mainUpper)) {
     const isEms = /^E[A-Z]\d{9}DZ$/.test(mainUpper);
     return {
@@ -68,7 +64,6 @@ export function extractLocalTrackingInfo(parcel: Parcel): {
     };
   }
 
-  // Case 3: Carrier name explicitly mentions Algeria Post / EMS
   const carrierLower = (parcel.carrierName || '').toLowerCase();
   if (carrierLower.includes('ems')) {
     return { activeCode: parcel.trackingNumber, originalCode: null, localCarrier: 'EMS' };
@@ -110,10 +105,7 @@ export const CarrierLogoBadge: React.FC<{ carrier: 'EMS' | 'Algérie Poste' }> =
     >
       <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
         <circle cx="12" cy="12" r="10.5" fill="#FACC15" stroke="#1E3A8A" strokeWidth="1.8" />
-        <path
-          d="M6.5 13.5L13 8.5v3.2h4.5v3.6H13v3.2l-6.5-5z"
-          fill="#1E3A8A"
-        />
+        <path d="M6.5 13.5L13 8.5v3.2h4.5v3.6H13v3.2l-6.5-5z" fill="#1E3A8A" />
         <path d="M15.5 7.5l2.5 2-2.5 2V7.5z" fill="#1E3A8A" />
       </svg>
       <span className="text-[10px] font-extrabold text-blue-900 dark:text-amber-300">
@@ -131,7 +123,6 @@ export const ParcelCard: React.FC<ParcelCardProps> = ({
   reducedMotion,
   onSelect,
 }) => {
-  const [imgError, setImgError] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const daysOnWay = getDaysSince(parcel.orderDate);
@@ -143,36 +134,12 @@ export const ParcelCard: React.FC<ParcelCardProps> = ({
 
   const { activeCode, originalCode, localCarrier } = extractLocalTrackingInfo(parcel);
 
-  const protectionRemaining =
-    APP_CONFIG.features.buyerProtectionTimer &&
-    !isDelivered &&
-    typeof parcel.protectionDays === 'number' &&
-    parcel.protectionDays > 0
-      ? parcel.protectionDays - daysOnWay
-      : null;
-  const showProtectionAlert = protectionRemaining !== null && protectionRemaining <= 10;
-
   const storeLabel =
     parcel.store === 'aliexpress'
       ? 'AliExpress'
       : parcel.store === 'temu'
       ? 'Temu'
       : t.filters.other;
-
-  const protectionLabel =
-    protectionRemaining === null
-      ? ''
-      : protectionRemaining <= 0
-      ? lang === 'ar'
-        ? 'انتهت حماية المشتري'
-        : lang === 'fr'
-        ? 'Protection acheteur expirée'
-        : 'Buyer protection expired'
-      : lang === 'ar'
-      ? `حماية المشتري: متبقي ${formatDaysCount(protectionRemaining, 'ar', 'nominative')}`
-      : lang === 'fr'
-      ? `Protection : ${formatDaysCount(protectionRemaining, 'fr')} ${protectionRemaining === 1 ? 'restant' : 'restants'}`
-      : `Protection: ${formatDaysCount(protectionRemaining, 'en')} left`;
 
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -193,86 +160,62 @@ export const ParcelCard: React.FC<ParcelCardProps> = ({
       }}
       role="button"
       tabIndex={0}
-      className="group glass-panel rounded-3xl p-4 sm:p-5 text-start transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--accent)]/40 focus-visible:border-[var(--accent)] cursor-pointer flex flex-col gap-4 animate-card-in"
+      className="group glass-panel rounded-3xl p-4 sm:p-5 text-start transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--accent)]/40 focus-visible:border-[var(--accent)] cursor-pointer flex flex-col gap-3.5 animate-card-in"
     >
-      {/* Top row: photo + main info */}
-      <div className="flex items-start gap-3.5 min-w-0">
-        {parcel.photoUrl && !imgError ? (
-          <img
-            src={parcel.photoUrl}
-            alt={displayName}
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            loading="lazy"
-            className="w-16 h-16 sm:w-[76px] sm:h-[76px] rounded-2xl object-cover bg-slate-200/70 dark:bg-slate-800/70 shrink-0"
-          />
-        ) : (
-          <div className="w-16 h-16 sm:w-[76px] sm:h-[76px] rounded-2xl bg-gradient-to-br from-[var(--accent-soft)] to-sky-500/10 flex items-center justify-center text-[var(--accent)] shrink-0">
-            <Package className="w-7 h-7" />
-          </div>
-        )}
+      {/* Top section without empty box icon */}
+      <div className="min-w-0 space-y-1.5">
+        <div className="flex items-center flex-wrap gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+          <span className="font-semibold text-slate-700 dark:text-slate-300">{storeLabel}</span>
+          {localCarrier && (
+            <>
+              <span aria-hidden="true">·</span>
+              <CarrierLogoBadge carrier={localCarrier} />
+            </>
+          )}
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">{formatDaysOnWay(daysOnWay, lang)}</span>
+        </div>
 
-        <div className="flex-1 min-w-0 space-y-1">
-          {/* Unboxed typographic metadata line */}
-          <div className="flex items-center flex-wrap gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">{storeLabel}</span>
-            {localCarrier && (
-              <>
-                <span aria-hidden="true">·</span>
-                <CarrierLogoBadge carrier={localCarrier} />
-              </>
-            )}
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">
-              {formatDaysOnWay(daysOnWay, lang)}
+        <h3
+          dir="auto"
+          className="text-base sm:text-lg font-extrabold text-[var(--accent)] leading-snug line-clamp-1 transition-colors [unicode-bidi:plaintext]"
+        >
+          {displayName}
+        </h3>
+
+        {/* Active tracking number + copy button */}
+        <div className="space-y-0.5 pt-0.5">
+          <div className="flex items-center gap-1.5">
+            <span
+              className="font-mono text-xs sm:text-sm font-bold text-slate-900 dark:text-white tabular-nums truncate"
+              dir="ltr"
+            >
+              {activeCode}
             </span>
+            <button
+              type="button"
+              onClick={handleCopy}
+              aria-label={t.card.copyNumber}
+              title={copied ? t.card.copied : t.card.copyNumber}
+              className="min-w-[26px] min-h-[26px] flex items-center justify-center rounded-lg text-slate-400 hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition shrink-0 cursor-pointer"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
           </div>
 
-          <h3
-            dir="auto"
-            className="text-base font-bold text-slate-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors [unicode-bidi:plaintext]"
-          >
-            {displayName}
-          </h3>
-
-          {/* Active tracking number (new DZ code takes main spot) + copy affordance */}
-          <div className="space-y-0.5 pt-0.5">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`font-mono text-xs tabular-nums truncate ${
-                  originalCode
-                    ? 'font-bold text-slate-900 dark:text-white'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-                dir="ltr"
-              >
-                {activeCode}
-              </span>
-              <button
-                type="button"
-                onClick={handleCopy}
-                aria-label={t.card.copyNumber}
-                title={copied ? t.card.copied : t.card.copyNumber}
-                className="min-w-[26px] min-h-[26px] flex items-center justify-center rounded-lg text-slate-400 hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition shrink-0 cursor-pointer"
-              >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
+          {originalCode && (
+            <div className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums truncate" dir="ltr">
+              {originalCode}
             </div>
-
-            {originalCode && (
-              <div className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums truncate" dir="ltr">
-                {originalCode}
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </div>
 
       {/* Compact animated journey bar */}
       <JourneyTimeline stage={parcel.stage} t={t} compact />
 
-      {/* Bottom line: explicit status label + stale alert or last update date */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/60 dark:border-slate-800/70 text-xs">
+      {/* Bottom line */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60 dark:border-slate-800/70 text-xs">
         <span
           className={`font-bold ${
             isDelivered
@@ -296,20 +239,6 @@ export const ParcelCard: React.FC<ParcelCardProps> = ({
           </span>
         )}
       </div>
-
-      {showProtectionAlert && (
-        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-rose-600 dark:text-rose-400 -mt-2 tabular-nums">
-          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-          <span>{protectionLabel}</span>
-        </div>
-      )}
-
-      {/* Unboxed tags metadata if any */}
-      {parcel.tags.length > 0 && (
-        <div dir="auto" className="text-[11px] text-slate-500 dark:text-slate-400 -mt-2 truncate [unicode-bidi:plaintext]">
-          {parcel.tags.join(' · ')}
-        </div>
-      )}
     </article>
   );
 };

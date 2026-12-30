@@ -5,17 +5,14 @@ import {
   ArchiveRestore,
   Bell,
   BellOff,
-  CalendarPlus,
   Check,
   CheckCircle2,
   Copy,
   Edit3,
   Info,
-  MessageSquareText,
-  Package,
+  MapPin,
   RefreshCw,
   Share2,
-  ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
@@ -24,15 +21,12 @@ import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { isParcelStale } from '../../hooks/useParcels';
 import {
   formatDateTime,
-  formatDaysCount,
   formatDaysOnWay,
   formatNoUpdateAlert,
-  formatShortDate,
   getDaysSince,
   Language,
   TranslationDict,
 } from '../../i18n';
-import { downloadParcelReminderIcs } from '../../services/calendar';
 import { triggerHaptic } from '../../services/haptics';
 import { subscribeParcelPush, unsubscribeParcelPush } from '../../services/pushClient';
 import { AccentId, Parcel } from '../../types/parcel';
@@ -41,9 +35,6 @@ import { CarrierLogoBadge, extractLocalTrackingInfo } from './ParcelCard';
 
 const ShareParcelModal = lazy(() =>
   import('./ShareParcelModal').then((m) => ({ default: m.ShareParcelModal }))
-);
-const TemplatesModal = lazy(() =>
-  import('./TemplatesModal').then((m) => ({ default: m.TemplatesModal }))
 );
 
 interface ParcelDetailSheetProps {
@@ -67,6 +58,14 @@ interface ParcelDetailSheetProps {
   onToast?: (msg: string) => void;
 }
 
+function cleanEventDesc(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/^الجزائر\s*\(DZ\)\s*-\s*الكود الموالي\s*\([^)]+\)\s*[:：]\s*/i, '')
+    .replace(/LATESTTRACKINGNUMBER\s*[:：]\s*[A-Z0-9-]+/gi, '')
+    .trim();
+}
+
 export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
   parcel,
   lang,
@@ -84,26 +83,22 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
   onDelete,
   onToast,
 }) => {
-  const [imgError, setImgError] = useState(false);
   const [copiedActive, setCopiedActive] = useState(false);
   const [copiedOriginal, setCopiedOriginal] = useState(false);
   const [editing, setEditing] = useState(false);
   const [showShare, setShowShare] = useState(false);
-  const [showTemplates, setShowTemplates] = useState(false);
   const [quotaNotice, setQuotaNotice] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
   const [refreshingOne, setRefreshingOne] = useState(false);
   const pushLoadingRef = useRef(false);
   const refreshingOneRef = useRef(false);
 
-  useEscapeKey(onClose, !showShare && !showTemplates);
+  useEscapeKey(onClose, !showShare);
 
   const displayName = parcel.name;
   const displayNotes = parcel.notes;
   const [editName, setEditName] = useState(displayName);
-  const [editTags, setEditTags] = useState(parcel.tags.join(', '));
   const [editNotes, setEditNotes] = useState(displayNotes);
-  const [editProtection, setEditProtection] = useState(String(parcel.protectionDays ?? 60));
 
   const statusInfo = t.statuses[parcel.statusKey];
   const daysOnWay = getDaysSince(parcel.orderDate);
@@ -114,31 +109,32 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
   const { activeCode, originalCode, localCarrier } = extractLocalTrackingInfo(parcel);
 
   const cleanCarrierDisplay = React.useMemo(() => {
-    const raw = (parcel.carrierName || '').replace(/LATESTTRACKINGNUMBER\s*:\s*/gi, '').trim();
+    const raw = (parcel.carrierName || '')
+      .replace(/LATESTTRACKINGNUMBER\s*:\s*[A-Z0-9-]+/gi, '')
+      .replace(/الناقل المحلي\s*\([^)]+\)\s*[:：]?\s*/g, '')
+      .trim();
     if (localCarrier) {
       const base = raw.split('➔')[0]?.trim() || 'Cainiao';
-      return `${base} ➔ ${localCarrier}`;
+      return base.toLowerCase() === localCarrier.toLowerCase()
+        ? localCarrier
+        : `${base} ➔ ${localCarrier}`;
     }
     return raw;
   }, [parcel.carrierName, localCarrier]);
 
-  const protectionDays = parcel.protectionDays;
-  const protectionRemaining =
-    typeof protectionDays === 'number' && protectionDays > 0 ? protectionDays - daysOnWay : null;
+  const visibleEvents = React.useMemo(
+    () =>
+      parcel.events.filter(
+        (ev) => !/^الجزائر\s*\(DZ\)\s*-\s*الكود الموالي/i.test(ev.rawDescription || '')
+      ),
+    [parcel.events]
+  );
 
   const powerLabels = {
     ar: {
-      protectionTitle: 'حماية المشتري',
-      protectionLeft: (d: number) => `متبقي ${formatDaysCount(d, 'ar', 'nominative')}`,
-      protectionExpired: 'انتهت مدة حماية المشتري',
-      protectionInput: 'مدة الحماية (أيام)',
-      calendarBtn: 'تذكير .ics',
-      calendarSaved: 'تم تنزيل تذكير التقويم',
       shareBtn: 'مشاركة / QR',
-      templatesBtn: 'قوالب رسائل',
       pushBtn: 'تنبيه فوري',
       pushActive: 'التنبيه مفعّل',
-      pushUnavailable: 'الإشعارات غير مفعّلة على الخادم بعد',
       pushEnabledToast: 'تم تفعيل تنبيهات تغير الحالة',
       pushDisabledToast: 'تم إيقاف تنبيهات هذا الطرد',
       pushFailedToast: 'تعذر تفعيل الإشعارات',
@@ -147,17 +143,9 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
       refreshNoChange: 'لا توجد تحديثات جديدة حالياً',
     },
     fr: {
-      protectionTitle: 'Protection acheteur',
-      protectionLeft: (d: number) => `${formatDaysCount(d, 'fr')} ${d === 1 ? 'restant' : 'restants'}`,
-      protectionExpired: 'Protection acheteur expirée',
-      protectionInput: 'Durée (jours)',
-      calendarBtn: 'Rappel .ics',
-      calendarSaved: 'Rappel calendrier téléchargé',
       shareBtn: 'Partager / QR',
-      templatesBtn: 'Modèles',
       pushBtn: 'Alerte push',
       pushActive: 'Alerte active',
-      pushUnavailable: 'Notifications non configurées sur le serveur',
       pushEnabledToast: 'Alertes push activées',
       pushDisabledToast: 'Alertes push désactivées',
       pushFailedToast: 'Impossible d’activer les notifications',
@@ -166,17 +154,9 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
       refreshNoChange: 'Aucune nouvelle mise à jour',
     },
     en: {
-      protectionTitle: 'Buyer protection',
-      protectionLeft: (d: number) => `${formatDaysCount(d, 'en')} left`,
-      protectionExpired: 'Buyer protection expired',
-      protectionInput: 'Protection (days)',
-      calendarBtn: 'Reminder .ics',
-      calendarSaved: 'Calendar reminder downloaded',
       shareBtn: 'Share / QR',
-      templatesBtn: 'Templates',
       pushBtn: 'Push alert',
       pushActive: 'Alert enabled',
-      pushUnavailable: 'Push notifications are not configured on server',
       pushEnabledToast: 'Push status alerts enabled',
       pushDisabledToast: 'Push alerts disabled for this parcel',
       pushFailedToast: 'Could not enable push notifications',
@@ -203,28 +183,11 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
 
   const handleSaveEdit = () => {
     if (!editName.trim()) return;
-    const protNum = Number(editProtection);
     onUpdate(parcel.id, {
       name: editName.trim(),
-      tags: editTags
-        .split(/[,،]/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 5),
       notes: editNotes.trim(),
-      protectionDays:
-        Number.isFinite(protNum) && protNum > 0 && protNum <= 180 ? Math.floor(protNum) : undefined,
     });
     setEditing(false);
-  };
-
-  const handleDownloadIcs = () => {
-    const offset =
-      typeof protectionDays === 'number' && protectionDays > 5
-        ? protectionDays - 5
-        : Math.max(10, daysOnWay + 5);
-    downloadParcelReminderIcs(parcel, lang, offset, protectionDays ? 'protection' : 'check');
-    onToast?.(powerLabels.calendarSaved);
   };
 
   const handleTogglePush = async () => {
@@ -295,68 +258,52 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
         >
           <div className="sm:hidden w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-3 shrink-0" />
 
-          {/* Header */}
+          {/* Clean Header without empty box icon */}
           <div className="flex items-start justify-between gap-4 px-5 sm:px-6 pt-4 pb-3 border-b border-slate-200/70 dark:border-slate-800/80 shrink-0">
-            <div className="flex items-center gap-3.5 min-w-0">
-              {parcel.photoUrl && !imgError ? (
-                <img
-                  src={parcel.photoUrl}
-                  alt={displayName}
-                  referrerPolicy="no-referrer"
-                  onError={() => setImgError(true)}
-                  className="w-14 h-14 rounded-2xl object-cover shrink-0"
-                />
-              ) : (
-                <div className="w-14 h-14 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                  <Package className="w-6 h-6" />
-                </div>
-              )}
-              <div className="min-w-0">
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2
                   dir="auto"
-                  className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white truncate [unicode-bidi:plaintext]"
+                  className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white truncate [unicode-bidi:plaintext]"
                 >
                   {displayName}
                 </h2>
-                <div className="space-y-0.5 mt-0.5">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`font-mono text-xs tabular-nums ${
-                        originalCode
-                          ? 'font-bold text-slate-900 dark:text-white'
-                          : 'text-slate-600 dark:text-slate-400'
-                      }`}
-                      dir="ltr"
-                    >
-                      {activeCode}
+                {localCarrier && <CarrierLogoBadge carrier={localCarrier} />}
+              </div>
+
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="font-mono text-xs sm:text-sm font-bold text-[var(--accent)] tabular-nums"
+                    dir="ltr"
+                  >
+                    {activeCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyActive}
+                    className="p-1 rounded-lg text-slate-400 hover:text-[var(--accent)] transition cursor-pointer"
+                    aria-label={t.card.copyNumber}
+                  >
+                    {copiedActive ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+
+                {originalCode && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums" dir="ltr">
+                      {originalCode}
                     </span>
                     <button
                       type="button"
-                      onClick={handleCopyActive}
-                      className="p-1 rounded-lg text-slate-400 hover:text-[var(--accent)] transition cursor-pointer"
+                      onClick={handleCopyOriginal}
+                      className="p-0.5 rounded text-slate-400 hover:text-[var(--accent)] transition cursor-pointer"
                       aria-label={t.card.copyNumber}
                     >
-                      {copiedActive ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedOriginal ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                     </button>
-                    {localCarrier && <CarrierLogoBadge carrier={localCarrier} />}
                   </div>
-
-                  {originalCode && (
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums" dir="ltr">
-                        {originalCode}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleCopyOriginal}
-                        className="p-0.5 rounded text-slate-400 hover:text-[var(--accent)] transition cursor-pointer"
-                        aria-label={t.card.copyNumber}
-                      >
-                        {copiedOriginal ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
             </div>
 
@@ -392,7 +339,7 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
               <JourneyTimeline stage={parcel.stage} t={t} />
             </div>
 
-            {/* Quick Power Action Buttons */}
+            {/* Clean Action Buttons (Templates & Reminder .ics removed) */}
             <div className="flex flex-wrap gap-2">
               {liveTrackingAvailable &&
                 APP_CONFIG.features.liveTracking &&
@@ -418,24 +365,6 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
                   {powerLabels.shareBtn}
                 </button>
               )}
-              {APP_CONFIG.features.disputeTemplates && (
-                <button
-                  type="button"
-                  onClick={() => setShowTemplates(true)}
-                  className="min-h-[38px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 hover:border-[var(--accent)]/50 cursor-pointer"
-                >
-                  <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  {powerLabels.templatesBtn}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleDownloadIcs}
-                className="min-h-[38px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 hover:border-[var(--accent)]/50 cursor-pointer"
-              >
-                <CalendarPlus className="w-3.5 h-3.5 text-[var(--accent)]" />
-                {powerLabels.calendarBtn}
-              </button>
               {APP_CONFIG.features.pushNotifications &&
                 !isDelivered &&
                 (pushAvailable || parcel.pushEnabled) && (
@@ -455,28 +384,7 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
                 )}
             </div>
 
-            {/* Buyer Protection Countdown */}
-            {APP_CONFIG.features.buyerProtectionTimer && protectionRemaining !== null && !isDelivered && (
-              <div
-                className={`rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 ${
-                  protectionRemaining <= 10
-                    ? 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
-                    : 'bg-slate-50/90 dark:bg-slate-900/60 border-slate-200/70 dark:border-slate-800 text-slate-800 dark:text-slate-200'
-                }`}
-              >
-                <div className="flex items-center gap-2 text-xs sm:text-sm font-bold">
-                  <ShieldAlert className="w-4 h-4 shrink-0" />
-                  <span>{powerLabels.protectionTitle}</span>
-                </div>
-                <span className="text-xs sm:text-sm font-extrabold tabular-nums">
-                  {protectionRemaining <= 0
-                    ? powerLabels.protectionExpired
-                    : powerLabels.protectionLeft(protectionRemaining)}
-                </span>
-              </div>
-            )}
-
-            {/* Static clear status explanation + What to do now */}
+            {/* Status Explanation */}
             <div className="rounded-2xl bg-[var(--accent-soft)]/70 border border-[var(--accent)]/20 p-4 sm:p-5 space-y-3">
               <div>
                 <p className="text-sm font-extrabold text-slate-900 dark:text-white">{statusInfo.label}</p>
@@ -493,7 +401,7 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
               </div>
             </div>
 
-            {/* Editable Metadata */}
+            {/* Parcel Details (Order Date removed) */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400">{t.detail.infoTitle}</h3>
@@ -502,9 +410,7 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
                     type="button"
                     onClick={() => {
                       setEditName(displayName);
-                      setEditTags(parcel.tags.join(', '));
                       setEditNotes(displayNotes);
-                      setEditProtection(String(parcel.protectionDays ?? 60));
                       setEditing(true);
                     }}
                     className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent)] hover:underline cursor-pointer"
@@ -525,26 +431,6 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
                     onChange={(e) => setEditName(e.target.value)}
                     className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 px-3 text-sm text-slate-900 dark:text-white"
                   />
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <input
-                      type="text"
-                      dir="auto"
-                      maxLength={160}
-                      value={editTags}
-                      onChange={(e) => setEditTags(e.target.value)}
-                      placeholder={t.addModal.tagsPlaceholder}
-                      className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 px-3 text-sm text-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={180}
-                      value={editProtection}
-                      onChange={(e) => setEditProtection(e.target.value)}
-                      placeholder={powerLabels.protectionInput}
-                      className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 px-3 text-sm text-slate-900 dark:text-white tabular-nums"
-                    />
-                  </div>
                   <textarea
                     rows={2}
                     dir="auto"
@@ -572,13 +458,7 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
                   </div>
                 </div>
               ) : (
-                <dl className="grid grid-cols-2 gap-3 text-sm rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-800/80 p-4">
-                  <div>
-                    <dt className="text-xs text-slate-500 dark:text-slate-400">{t.detail.orderDate}</dt>
-                    <dd className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
-                      {formatShortDate(parcel.orderDate, lang)}
-                    </dd>
-                  </div>
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-800/80 p-4">
                   <div>
                     <dt className="text-xs text-slate-500 dark:text-slate-400">{t.detail.daysElapsed}</dt>
                     <dd className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
@@ -586,7 +466,7 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
                     </dd>
                   </div>
                   {(cleanCarrierDisplay || localCarrier) && (
-                    <div className="col-span-2">
+                    <div>
                       <dt className="text-xs text-slate-500 dark:text-slate-400">{t.detail.carrier}</dt>
                       <dd dir="auto" className="font-semibold text-slate-900 dark:text-slate-100 mt-1 flex items-center gap-2 flex-wrap [unicode-bidi:plaintext]">
                         <span>{cleanCarrierDisplay}</span>
@@ -594,15 +474,7 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
                       </dd>
                     </div>
                   )}
-                  {parcel.tags.length > 0 && (
-                    <div className="col-span-2">
-                      <dt className="text-xs text-slate-500 dark:text-slate-400">{t.detail.tags}</dt>
-                      <dd dir="auto" className="font-medium text-slate-800 dark:text-slate-200 mt-0.5 [unicode-bidi:plaintext]">
-                        {parcel.tags.join(' · ')}
-                      </dd>
-                    </div>
-                  )}
-                  <div className="col-span-2">
+                  <div className="sm:col-span-2 pt-2 border-t border-slate-200/60 dark:border-slate-800/70">
                     <dt className="text-xs text-slate-500 dark:text-slate-400">{t.detail.notes}</dt>
                     <dd dir="auto" className="text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed [unicode-bidi:plaintext]">
                       {displayNotes || t.detail.noNotes}
@@ -612,39 +484,85 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
               )}
             </div>
 
-            {/* Events History */}
+            {/* Redesigned Clear & Readable Tracking History */}
             <div className="space-y-3">
-              <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400">{t.detail.eventsHistory}</h3>
-              <ol className="space-y-3 relative before:content-[''] before:absolute before:top-2 before:bottom-2 before:start-[7px] before:w-px before:bg-slate-200 dark:before:bg-slate-800">
-                {parcel.events.map((ev, idx) => {
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400">{t.detail.eventsHistory}</h3>
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  {visibleEvents.length}
+                </span>
+              </div>
+
+              <ol className="space-y-3 relative before:content-[''] before:absolute before:top-4 before:bottom-4 before:start-[11px] before:w-[2px] before:bg-slate-200 dark:before:bg-slate-800">
+                {visibleEvents.map((ev, idx) => {
                   const isLatest = idx === 0;
                   const evInfo = t.statuses[ev.statusKey] ?? t.statuses.in_transit;
+                  const cleanedDescription = cleanEventDesc(ev.rawDescription);
+                  const hasLocation = ev.location && ev.location !== '—';
+
                   return (
-                    <li key={ev.id} className="relative ps-7">
+                    <li key={ev.id} className="relative ps-8">
                       <span
-                        className={`w-[15px] h-[15px] rounded-full absolute start-0 top-1 border-2 ${
+                        className={`w-6 h-6 rounded-full absolute start-0 top-3 flex items-center justify-center ring-4 ring-white dark:ring-slate-900 ${
                           isLatest
-                            ? 'bg-[var(--accent)] border-[var(--accent)]'
-                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700'
+                            ? 'bg-[var(--accent)] text-white shadow-sm'
+                            : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                         }`}
                         aria-hidden="true"
-                      />
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      >
                         <span
-                          className={`text-sm font-bold ${
-                            isLatest ? 'text-slate-900 dark:text-white' : 'text-slate-700 dark:text-slate-300'
+                          className={`w-2 h-2 rounded-full ${
+                            isLatest ? 'bg-white' : 'bg-slate-500 dark:bg-slate-400'
                           }`}
-                        >
-                          {evInfo.label}
-                        </span>
-                        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                          {formatDateTime(ev.timestamp, lang)}
-                        </span>
+                        />
+                      </span>
+
+                      <div
+                        className={`rounded-2xl p-3.5 border transition-colors ${
+                          isLatest
+                            ? 'bg-[var(--accent-soft)]/70 border-[var(--accent)]/40 shadow-sm'
+                            : 'bg-slate-50/70 dark:bg-slate-900/50 border-slate-200/70 dark:border-slate-800/80'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <span
+                            className={`text-sm font-extrabold leading-snug ${
+                              isLatest ? 'text-slate-900 dark:text-white' : 'text-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            {evInfo.label}
+                          </span>
+                          <span
+                            dir="ltr"
+                            className={`text-xs font-semibold tabular-nums px-2 py-0.5 rounded-md ${
+                              isLatest
+                                ? 'bg-[var(--accent)]/15 text-[var(--accent)]'
+                                : 'text-slate-500 dark:text-slate-400 bg-slate-200/60 dark:bg-slate-800/80'
+                            }`}
+                          >
+                            {formatDateTime(ev.timestamp, lang)}
+                          </span>
+                        </div>
+
+                        {(hasLocation || cleanedDescription) && (
+                          <div className="mt-1.5 space-y-1">
+                            {hasLocation && (
+                              <div className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 dark:text-slate-300">
+                                <MapPin className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                                <span>{ev.location}</span>
+                              </div>
+                            )}
+                            {cleanedDescription && (
+                              <p
+                                dir="auto"
+                                className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed [unicode-bidi:plaintext]"
+                              >
+                                {cleanedDescription}
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 [unicode-bidi:plaintext]">
-                        {ev.location}
-                        {ev.rawDescription ? ` · ${ev.rawDescription}` : ''}
-                      </p>
                     </li>
                   );
                 })}
@@ -700,10 +618,6 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
             accent={accent}
             onClose={() => setShowShare(false)}
           />
-        )}
-
-        {showTemplates && (
-          <TemplatesModal parcel={parcel} lang={lang} onClose={() => setShowTemplates(false)} />
         )}
       </Suspense>
     </>
