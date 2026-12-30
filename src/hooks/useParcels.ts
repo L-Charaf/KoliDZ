@@ -2,7 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getDaysSince } from '../i18n';
 import { launchDeliveryConfetti } from '../services/confetti';
 import { triggerHaptic } from '../services/haptics';
-import { loadParcels, saveParcels } from '../services/storage';
+import {
+  deleteCloudParcel,
+  fetchCloudParcels,
+  loadParcels,
+  saveParcels,
+  upsertCloudParcel,
+  upsertCloudParcelsBatch,
+} from '../services/storage';
 import { getTrackingProvider } from '../services/tracking/providerAdapter';
 import { FilterTab, Parcel, SortOption, StoreFilter, StoreType } from '../types/parcel';
 
@@ -31,6 +38,7 @@ export function useParcels(options: {
   staleAlertDays: number;
   reducedMotion: boolean;
   liveTrackingEnabled: boolean;
+  userId?: string | null;
 }) {
   const [parcels, setParcels] = useState<Parcel[]>(() => {
     const saved = loadParcels();
@@ -40,10 +48,45 @@ export function useParcels(options: {
   const [undoItem, setUndoItem] = useState<UndoState | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const refreshingRef = useRef(false);
+  const syncedUserRef = useRef<string | null>(null);
 
   useEffect(() => {
     saveParcels(parcels);
   }, [parcels]);
+
+  // Sync with Supabase when user signs in
+  useEffect(() => {
+    const userId = options.userId ?? null;
+    if (!userId) {
+      syncedUserRef.current = null;
+      return;
+    }
+    if (syncedUserRef.current === userId) return;
+    syncedUserRef.current = userId;
+
+    let cancelled = false;
+    (async () => {
+      const cloudList = await fetchCloudParcels(userId);
+      if (cancelled || cloudList === null) return;
+
+      const localList = loadParcels() ?? [];
+      const cloudCodes = new Set(cloudList.map((p) => p.trackingNumber.toUpperCase()));
+      const localOnly = localList.filter((p) => !cloudCodes.has(p.trackingNumber.toUpperCase()));
+
+      if (localOnly.length > 0) {
+        await upsertCloudParcelsBatch(userId, localOnly);
+      }
+
+      const merged = [...localOnly, ...cloudList];
+      if (!cancelled) {
+        setParcels(merged);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [options.userId]);
 
   const addParcel = useCallback(
     (input: NewParcelInput): { ok: true; parcel: Parcel } | { ok: false; reason: 'duplicate' } => {
@@ -78,16 +121,19 @@ export function useParcels(options: {
             timestamp: nowIso,
             statusKey: 'order_placed',
             stage: 'china',
-            location: 'Saved on device',
+            location: options.userId ? 'Saved to account' : 'Saved on device',
           },
         ],
       };
 
       setParcels((prev) => [parcel, ...prev]);
+      if (options.userId) {
+        void upsertCloudParcel(options.userId, parcel);
+      }
       triggerHaptic('success', !options.reducedMotion);
       return { ok: true, parcel };
     },
-    [parcels, options.reducedMotion]
+    [parcels, options.reducedMotion, options.userId]
   );
 
   const updateParcel = useCallback(
@@ -98,50 +144,69 @@ export function useParcels(options: {
       >
     ) => {
       setParcels((prev) =>
-        prev.map((p) => (p.id === id ? { ...p, ...patch } : p))
+        prev.map((p) => {
+          if (p.id !== id) return p;
+          const updated = { ...p, ...patch };
+          if (options.userId) {
+            void upsertCloudParcel(options.userId, updated);
+          }
+          return updated;
+        })
       );
       triggerHaptic('light', !options.reducedMotion);
     },
-    [options.reducedMotion]
+    [options.reducedMotion, options.userId]
   );
 
   const markDelivered = useCallback(
     (id: string) => {
       const nowIso = new Date().toISOString();
       setParcels((prev) =>
-        prev.map((p) =>
-          p.id === id
-            ? {
-                ...p,
+        prev.map((p) => {
+          if (p.id !== id) return p;
+          const updated: Parcel = {
+            ...p,
+            statusKey: 'delivered',
+            stage: 'delivered',
+            lastUpdated: nowIso,
+            events: [
+              {
+                id: `evt-del-${Date.now()}`,
+                timestamp: nowIso,
                 statusKey: 'delivered',
                 stage: 'delivered',
-                lastUpdated: nowIso,
-                events: [
-                  {
-                    id: `evt-del-${Date.now()}`,
-                    timestamp: nowIso,
-                    statusKey: 'delivered',
-                    stage: 'delivered',
-                    location: 'Algeria',
-                  },
-                  ...p.events,
-                ],
-              }
-            : p
-        )
+                location: 'Algeria',
+              },
+              ...p.events,
+            ],
+          };
+          if (options.userId) {
+            void upsertCloudParcel(options.userId, updated);
+          }
+          return updated;
+        })
       );
       triggerHaptic('success', !options.reducedMotion);
       launchDeliveryConfetti(options.reducedMotion);
     },
-    [options.reducedMotion]
+    [options.reducedMotion, options.userId]
   );
 
   const toggleArchive = useCallback(
     (id: string) => {
-      setParcels((prev) => prev.map((p) => (p.id === id ? { ...p, archived: !p.archived } : p)));
+      setParcels((prev) =>
+        prev.map((p) => {
+          if (p.id !== id) return p;
+          const updated = { ...p, archived: !p.archived };
+          if (options.userId) {
+            void upsertCloudParcel(options.userId, updated);
+          }
+          return updated;
+        })
+      );
       triggerHaptic('light', !options.reducedMotion);
     },
-    [options.reducedMotion]
+    [options.reducedMotion, options.userId]
   );
 
   const deleteParcel = useCallback(
@@ -150,11 +215,14 @@ export function useParcels(options: {
         const idx = prev.findIndex((p) => p.id === id);
         if (idx === -1) return prev;
         setUndoItem({ parcel: prev[idx], index: idx });
+        if (options.userId) {
+          void deleteCloudParcel(options.userId, id);
+        }
         return prev.filter((p) => p.id !== id);
       });
       triggerHaptic('warning', !options.reducedMotion);
     },
-    [options.reducedMotion]
+    [options.reducedMotion, options.userId]
   );
 
   const undoDelete = useCallback(() => {
@@ -164,12 +232,15 @@ export function useParcels(options: {
         if (prev.some((p) => p.id === current.parcel.id)) return prev;
         const copy = [...prev];
         copy.splice(Math.min(current.index, copy.length), 0, current.parcel);
+        if (options.userId) {
+          void upsertCloudParcel(options.userId, current.parcel);
+        }
         return copy;
       });
       triggerHaptic('light', !options.reducedMotion);
       return null;
     });
-  }, [options.reducedMotion]);
+  }, [options.reducedMotion, options.userId]);
 
   const dismissUndo = useCallback(() => setUndoItem(null), []);
 
@@ -185,12 +256,15 @@ export function useParcels(options: {
           return true;
         });
         addedCount = toAdd.length;
+        if (toAdd.length > 0 && options.userId) {
+          void upsertCloudParcelsBatch(options.userId, toAdd);
+        }
         return toAdd.length > 0 ? [...toAdd, ...prev] : prev;
       });
       if (addedCount > 0) triggerHaptic('success', !options.reducedMotion);
       return addedCount;
     },
-    [options.reducedMotion]
+    [options.reducedMotion, options.userId]
   );
 
   const refreshOne = useCallback(
@@ -211,18 +285,21 @@ export function useParcels(options: {
 
       const becameDelivered = target.statusKey !== 'delivered' && result.statusKey === 'delivered';
       setParcels((prev) =>
-        prev.map((p) =>
-          p.id === id
-            ? {
-                ...p,
-                statusKey: result.statusKey,
-                stage: result.stage,
-                carrierName: result.carrierName || p.carrierName,
-                lastUpdated: result.lastUpdated,
-                events: result.events.length > 0 ? result.events : p.events,
-              }
-            : p
-        )
+        prev.map((p) => {
+          if (p.id !== id) return p;
+          const updated: Parcel = {
+            ...p,
+            statusKey: result.statusKey,
+            stage: result.stage,
+            carrierName: result.carrierName || p.carrierName,
+            lastUpdated: result.lastUpdated,
+            events: result.events.length > 0 ? result.events : p.events,
+          };
+          if (options.userId) {
+            void upsertCloudParcel(options.userId, updated);
+          }
+          return updated;
+        })
       );
 
       if (becameDelivered) {
@@ -233,7 +310,7 @@ export function useParcels(options: {
       }
       return { updated: true, delivered: becameDelivered };
     },
-    [parcels, options.liveTrackingEnabled, options.reducedMotion]
+    [parcels, options.liveTrackingEnabled, options.reducedMotion, options.userId]
   );
 
   const refreshAll = useCallback(async (): Promise<{ updated: number; quotaExceeded?: boolean }> => {
@@ -264,18 +341,21 @@ export function useParcels(options: {
           newlyDelivered = true;
         }
         setParcels((prev) =>
-          prev.map((p) =>
-            p.id === item.id
-              ? {
-                  ...p,
-                  statusKey: result.statusKey,
-                  stage: result.stage,
-                  carrierName: result.carrierName || p.carrierName,
-                  lastUpdated: result.lastUpdated,
-                  events: result.events.length > 0 ? result.events : p.events,
-                }
-              : p
-          )
+          prev.map((p) => {
+            if (p.id !== item.id) return p;
+            const updatedParcel: Parcel = {
+              ...p,
+              statusKey: result.statusKey,
+              stage: result.stage,
+              carrierName: result.carrierName || p.carrierName,
+              lastUpdated: result.lastUpdated,
+              events: result.events.length > 0 ? result.events : p.events,
+            };
+            if (options.userId) {
+              void upsertCloudParcel(options.userId, updatedParcel);
+            }
+            return updatedParcel;
+          })
         );
       }
 
@@ -289,7 +369,7 @@ export function useParcels(options: {
       refreshingRef.current = false;
       setIsRefreshing(false);
     }
-  }, [options.reducedMotion, options.liveTrackingEnabled, parcels]);
+  }, [options.reducedMotion, options.liveTrackingEnabled, options.userId, parcels]);
 
   const activeParcels = useMemo(() => parcels.filter((p) => !p.archived), [parcels]);
   const archivedParcels = useMemo(() => parcels.filter((p) => p.archived), [parcels]);

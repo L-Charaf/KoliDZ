@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -31,7 +31,7 @@ import { triggerHaptic } from '../../services/haptics';
 import { subscribeParcelPush, unsubscribeParcelPush } from '../../services/pushClient';
 import { AccentId, Parcel } from '../../types/parcel';
 import { JourneyTimeline } from './JourneyTimeline';
-import { CarrierLogoBadge, extractLocalTrackingInfo } from './ParcelCard';
+import { CarrierLogoBadge, extractLocalTrackingInfo, markParcelSeen } from './ParcelCard';
 
 const ShareParcelModal = lazy(() =>
   import('./ShareParcelModal').then((m) => ({ default: m.ShareParcelModal }))
@@ -94,6 +94,11 @@ export const ParcelDetailSheet: React.FC<ParcelDetailSheetProps> = ({
   const refreshingOneRef = useRef(false);
 
   useEscapeKey(onClose, !showShare);
+
+  // Also covers updates that arrive while the sheet is open
+  useEffect(() => {
+    markParcelSeen(parcel);
+  }, [parcel.id, parcel.lastUpdated]);
 
   const displayName = parcel.name;
   const displayNotes = parcel.notes;

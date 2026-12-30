@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, Check, Copy } from 'lucide-react';
 import { isParcelStale } from '../../hooks/useParcels';
 import {
@@ -115,6 +115,58 @@ export const CarrierLogoBadge: React.FC<{ carrier: 'EMS' | 'Algérie Poste' }> =
   );
 };
 
+const SEEN_KEY = 'kolidz:seen-updates';
+const SEEN_EVENT = 'kolidz:seen-change';
+const RECENT_WINDOW_MS = 48 * 60 * 60 * 1000;
+let seenFallback: Record<string, number> = {};
+
+function readSeen(): Record<string, number> {
+  try {
+    const stored = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}');
+    return { ...stored, ...seenFallback };
+  } catch {
+    return seenFallback;
+  }
+}
+
+function toTime(value: Parcel['lastUpdated']): number {
+  const time = new Date(value).getTime();
+  return Number.isNaN(time) ? 0 : time;
+}
+
+function hasUnreadUpdate(parcel: Parcel): boolean {
+  const updatedAt = toTime(parcel.lastUpdated);
+  if (!updatedAt) return false;
+  const seenAt = readSeen()[parcel.id];
+  if (seenAt === undefined) {
+    return Boolean(parcel.events?.length) && Date.now() - updatedAt <= RECENT_WINDOW_MS;
+  }
+  return updatedAt > seenAt;
+}
+
+export function markParcelSeen(parcel: Parcel): void {
+  const updatedAt = toTime(parcel.lastUpdated);
+  if (readSeen()[parcel.id] === updatedAt) return;
+  seenFallback = { ...seenFallback, [parcel.id]: updatedAt };
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(readSeen()));
+  } catch {
+    // Storage unavailable: the in-memory copy still works for this session
+  }
+  window.dispatchEvent(new Event(SEEN_EVENT));
+}
+
+function subscribeSeen(onChange: () => void) {
+  window.addEventListener(SEEN_EVENT, onChange);
+  window.addEventListener('storage', onChange);
+  return () => {
+    window.removeEventListener(SEEN_EVENT, onChange);
+    window.removeEventListener('storage', onChange);
+  };
+}
+
+const UNREAD_LABELS = { ar: 'تحرّك', fr: 'Nouveau', en: 'Updated' };
+
 export const ParcelCard: React.FC<ParcelCardProps> = ({
   parcel,
   lang,
@@ -124,6 +176,12 @@ export const ParcelCard: React.FC<ParcelCardProps> = ({
   onSelect,
 }) => {
   const [copied, setCopied] = useState(false);
+  const isUnread = useSyncExternalStore(subscribeSeen, () => hasUnreadUpdate(parcel));
+
+  const openParcel = () => {
+    markParcelSeen(parcel);
+    onSelect(parcel);
+  };
 
   const daysOnWay = getDaysSince(parcel.orderDate);
   const daysSinceUpdate = getDaysSince(parcel.lastUpdated);
@@ -151,16 +209,18 @@ export const ParcelCard: React.FC<ParcelCardProps> = ({
 
   return (
     <article
-      onClick={() => onSelect(parcel)}
+      onClick={openParcel}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onSelect(parcel);
+          openParcel();
         }
       }}
       role="button"
       tabIndex={0}
-      className="group glass-panel rounded-3xl p-4 sm:p-5 text-start transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--accent)]/40 focus-visible:border-[var(--accent)] cursor-pointer flex flex-col gap-3.5 animate-card-in"
+      className={`group glass-panel rounded-3xl p-4 sm:p-5 text-start transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--accent)]/40 focus-visible:border-[var(--accent)] cursor-pointer flex flex-col gap-3.5 animate-card-in ${
+        isUnread ? 'border-[var(--accent)]/50 ring-1 ring-[var(--accent)]/30' : ''
+      }`}
     >
       {/* Top section without empty box icon */}
       <div className="min-w-0 space-y-1.5">
@@ -174,6 +234,17 @@ export const ParcelCard: React.FC<ParcelCardProps> = ({
           )}
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">{formatDaysOnWay(daysOnWay, lang)}</span>
+          {isUnread && (
+            <span className="ms-auto inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-bold">
+              <span className="relative flex w-2 h-2" aria-hidden="true">
+                {!reducedMotion && (
+                  <span className="absolute inset-0 rounded-full bg-[var(--accent)] opacity-75 animate-ping" />
+                )}
+                <span className="relative w-2 h-2 rounded-full bg-[var(--accent)]" />
+              </span>
+              {UNREAD_LABELS[lang]}
+            </span>
+          )}
         </div>
 
         <h3

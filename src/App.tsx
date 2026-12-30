@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Compass, PackagePlus } from 'lucide-react';
+import { Archive, Compass, LogIn, LogOut, PackagePlus, UserCheck } from 'lucide-react';
 import { ParcelBoxIllustration } from './components/illustrations/RouteIcons';
 import { BottomNav } from './components/layout/BottomNav';
 import { Footer } from './components/layout/Footer';
 import { ActiveRoute, Header } from './components/layout/Header';
+import { AuthModal } from './components/ui/AuthModal';
 import { OfflineIndicator } from './components/ui/OfflineIndicator';
 import { PWAInstallButton } from './components/ui/PWAInstallButton';
 import { SkeletonCard } from './components/ui/SkeletonCard';
@@ -11,6 +12,7 @@ import { Toast } from './components/ui/Toast';
 import { APP_CONFIG } from './config/app.config';
 import { FilterToolbar } from './features/parcels/FilterToolbar';
 import { ParcelCard } from './features/parcels/ParcelCard';
+import { useAuth } from './hooks/useAuth';
 import { filterAndSortParcels, NewParcelInput, useParcels } from './hooks/useParcels';
 import { useServerConfig } from './hooks/useServerConfig';
 import { useThemeSync } from './hooks/useTheme';
@@ -50,6 +52,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [activeRoute, setActiveRoute] = useState<ActiveRoute>('parcels');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const [showTour, setShowTour] = useState(false);
   const [selectedParcelId, setSelectedParcelId] = useState<string | null>(null);
 
@@ -61,6 +64,9 @@ export default function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const serverConfig = useServerConfig();
   const initialAutoRefreshed = useRef(false);
+  const [pendingRefresh, setPendingRefresh] = useState(false);
+
+  const { user, signIn, signUp, signOut } = useAuth();
 
   useThemeSync(settings);
 
@@ -91,6 +97,7 @@ export default function App() {
     staleAlertDays: settings.staleAlertDays,
     reducedMotion: settings.reducedMotion,
     liveTrackingEnabled: serverConfig.capabilities.liveTracking && APP_CONFIG.features.liveTracking,
+    userId: user?.id ?? null,
   });
 
   useEffect(() => {
@@ -104,6 +111,14 @@ export default function App() {
       void refreshAll();
     }
   }, [serverConfig.capabilities.liveTracking, activeParcels.length, refreshAll]);
+
+  useEffect(() => {
+    if (!pendingRefresh) return;
+    setPendingRefresh(false);
+    if (serverConfig.capabilities.liveTracking && APP_CONFIG.features.liveTracking) {
+      void refreshAll();
+    }
+  }, [pendingRefresh, serverConfig.capabilities.liveTracking, refreshAll]);
 
   useEffect(() => {
     if (!toast) return;
@@ -130,9 +145,8 @@ export default function App() {
       setActiveRoute('parcels');
       setFilterTab('all');
       setSearchQuery('');
-      window.setTimeout(() => {
-        void refreshAll();
-      }, 200);
+      initialAutoRefreshed.current = true;
+      setPendingRefresh(true);
       return { ok: true as const };
     }
     return res;
@@ -160,6 +174,17 @@ export default function App() {
     } else {
       showToast(t.toast.noUpdates);
     }
+  };
+
+  const handleSignOut = async () => {
+    await signOut();
+    showToast(
+      settings.language === 'ar'
+        ? 'تم تسجيل الخروج'
+        : settings.language === 'fr'
+        ? 'Déconnecté'
+        : 'Signed out'
+    );
   };
 
   const currentList = activeRoute === 'archive' ? archivedParcels : activeParcels;
@@ -202,6 +227,16 @@ export default function App() {
   const tourLabel =
     settings.language === 'ar' ? 'جولة سريعة' : settings.language === 'fr' ? 'Guide rapide' : 'Quick tour';
 
+  const authBtnLabel =
+    settings.language === 'ar'
+      ? 'تسجيل الدخول / حساب'
+      : settings.language === 'fr'
+      ? 'Connexion / Compte'
+      : 'Sign in / Account';
+
+  const signOutLabel =
+    settings.language === 'ar' ? 'خروج' : settings.language === 'fr' ? 'Déconnexion' : 'Sign out';
+
   return (
     <div className="min-h-screen ambient-canvas flex flex-col">
       <Header
@@ -233,6 +268,30 @@ export default function App() {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {user ? (
+                      <div className="inline-flex items-center gap-2 px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-semibold bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span className="max-w-[140px] truncate">{user.email}</span>
+                        <button
+                          type="button"
+                          onClick={handleSignOut}
+                          className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:underline cursor-pointer ms-1"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          {signOutLabel}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowAuthModal(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[38px] rounded-xl text-xs font-bold bg-[var(--accent)] text-white hover:opacity-95 transition cursor-pointer whitespace-nowrap"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        {authBtnLabel}
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => setActiveRoute('archive')}
@@ -470,6 +529,16 @@ export default function App() {
           <OnboardingTour lang={settings.language} onClose={() => setShowTour(false)} />
         )}
       </Suspense>
+
+      {showAuthModal && (
+        <AuthModal
+          lang={settings.language}
+          onSignIn={signIn}
+          onSignUp={signUp}
+          onClose={() => setShowAuthModal(false)}
+          onSuccess={showToast}
+        />
+      )}
 
       {undoItem ? (
         <Toast

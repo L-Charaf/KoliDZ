@@ -1,4 +1,5 @@
 import { APP_CONFIG } from '../config/app.config';
+import { supabase } from '../supabase';
 import { AppSettings, Parcel } from '../types/parcel';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -29,6 +30,48 @@ export function saveParcels(parcels: Parcel[]): void {
   } catch {
     // Gracefully handle quota errors (e.g. very large embedded images)
   }
+}
+
+export async function fetchCloudParcels(userId: string): Promise<Parcel[] | null> {
+  const { data, error } = await supabase
+    .from('parcels')
+    .select('id, data, updated_at')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false });
+
+  if (error || !data) return null;
+
+  return data
+    .map((row) => row.data as Parcel)
+    .filter((item): item is Parcel => Boolean(item) && typeof item === 'object');
+}
+
+export async function upsertCloudParcel(userId: string, parcel: Parcel): Promise<void> {
+  await supabase.from('parcels').upsert(
+    {
+      user_id: userId,
+      id: parcel.id,
+      data: parcel,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id,id' }
+  );
+}
+
+export async function upsertCloudParcelsBatch(userId: string, parcels: Parcel[]): Promise<void> {
+  if (parcels.length === 0) return;
+  const rows = parcels.map((parcel) => ({
+    user_id: userId,
+    id: parcel.id,
+    data: parcel,
+    updated_at: parcel.lastUpdated || new Date().toISOString(),
+  }));
+
+  await supabase.from('parcels').upsert(rows, { onConflict: 'user_id,id' });
+}
+
+export async function deleteCloudParcel(userId: string, parcelId: string): Promise<void> {
+  await supabase.from('parcels').delete().eq('user_id', userId).eq('id', parcelId);
 }
 
 const VALID_LANGS = new Set<AppSettings['language']>(['ar', 'fr', 'en']);
